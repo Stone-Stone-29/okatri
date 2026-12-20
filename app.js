@@ -205,3 +205,13 @@
   });
   renderAdmin(); initialize();
 })();
+
+// モバイルでも管理画面を開けるようにする
+(() => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '管理画面';
+  button.style.cssText = 'margin-left:12px;border:0;background:transparent;color:inherit;text-decoration:underline;font:inherit;cursor:pointer';
+  button.addEventListener('click', () => document.querySelector('[data-screen="admin"]').click());
+  document.querySelector('footer').append(button);
+})();
