@@ -3,7 +3,7 @@
   const config = window.OKATRI_SUPABASE || {};
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let posts = [], books = [], stamps = {}, filter = 'すべて', selectedBook = null;
+  let posts = [], books = [], stamps = {}, filter = 'すべて', selectedBook = null, nearestSpot = null;
   let client = null, session = null, photo = null, ready = false;
   const configured = Boolean(config.url && config.key);
   const toast = message => {
@@ -14,6 +14,7 @@
   };
   const admin = () => session?.user?.app_metadata?.okatri_admin === true;
   const error = result => { if (result.error) throw result.error; return result.data; };
+  const getProfile = () => { try { return JSON.parse(localStorage.getItem('okatri-profile') || '{}'); } catch { return {}; } };
   const report = err => { console.error(err); toast('処理できませんでした。接続設定を確認してください。'); };
   function renderFeed() {
     const shown = posts.filter(p => filter === 'すべて' || p.city === filter);
@@ -43,11 +44,37 @@
   }
   function renderAdmin() {
     $('spot-options').innerHTML = spots.map(s => `<label class="spot-option"><input type="checkbox" name="spotIds" value="${esc(s.id)}"><span><strong>${esc(s.name)}</strong><br><small>${esc(s.address)}</small></span></label>`).join('');
+    $('code-spot-options').innerHTML = spots.map(s => `<div class="code-admin-row"><strong>${esc(s.name)}</strong><label class="code-admin-field"><span class="sr-only">${esc(s.name)}のチェックインコード</span><input type="text" maxlength="48" data-code-value="${esc(s.id)}" placeholder="コードを入力"><button class="button secondary" type="button" data-save-code="${esc(s.id)}">保存</button></label></div>`).join('');
     $('admin-books').innerHTML = books.map(b => `<div class="admin-book"><div><strong>${esc(b.title)}</strong><br><small>${b.spotIds.length}スポット</small></div><button class="delete" data-delete-book="${esc(b.id)}">削除</button></div>`).join('') || '<p>作成済みの御朱印帳はありません。</p>';
     $('book-form').hidden = !admin();
     $('admin-books').hidden = !admin();
+    $('spot-code-admin').hidden = !admin();
     $('admin-login').hidden = admin();
     $('admin-logout').hidden = !admin();
+  }
+  function renderSpots(query = $('spot-search')?.value || '') {
+    const q = query.trim().toLowerCase();
+    const matches = spots.filter(s => !q || `${s.name} ${s.address} ${s.city}`.toLowerCase().includes(q));
+    const postMatches = q ? posts.filter(p => `${p.title} ${p.address} ${p.city} ${p.author} ${(p.tags||[]).join(' ')}`.toLowerCase().includes(q)) : [];
+    const spotCards = matches.map(s => `<article class="spot-card"><div class="spot-thumb" aria-hidden="true">岡</div><div class="spot-info"><h3>${esc(s.name)}</h3><p>${esc(s.address)}</p><a href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lng}#map=16/${s.lat}/${s.lng}" target="_blank" rel="noopener">地図で見る</a></div></article>`).join('');
+    const postCards = postMatches.map(p => `<article class="post search-result"><button class="post-image-button" data-open-post="${esc(p.id)}" aria-label="${esc(p.author)}さんの投稿"><img class="post-photo" src="${esc(p.photo)}" alt="${esc(p.title)}"></button><div class="post-author">${esc(p.author)}</div></article>`).join('');
+    $('spot-list').innerHTML = spotCards + postCards || '<p class="empty">該当するスポットや投稿はありません。</p>';
+  }
+  function renderAchievements() {
+    const visited = new Set(Object.values(stamps).flat());
+    $('achievement-progress').innerHTML = `<strong>${visited.size} / ${spots.length} か所</strong><div class="progress-line"><span style="width:${spots.length ? visited.size/spots.length*100 : 0}%"></span></div><small>御朱印帳で訪問したスポット</small>`;
+    $('achievement-grid').innerHTML = spots.map(s => `<article class="achievement-item" aria-label="${esc(s.name)} ${visited.has(s.id)?'訪問済み':'未訪問'}"><span>${esc(s.name)}${visited.has(s.id)?' · 訪問済み':''}</span></article>`).join('');
+    const complete = books.filter(b => b.spotIds.length && b.spotIds.every(id => (stamps[b.id] || []).includes(id)));
+    $('badge-list').innerHTML = complete.map(b => `<div class="badge">旅の記録<small>${esc(b.title)}</small></div>`).join('') || '<p class="notice">御朱印帳のスポットを集めると、ここにバッジが表示されます。</p>';
+  }
+  function renderProfile() {
+    const profile = getProfile();
+    $('profile-name').value = profile.name || '';
+    $('profile-bio').value = profile.bio || '';
+    $('profile-avatar').textContent = (profile.name || '旅人').slice(0,1);
+    $('profile-bio-display').textContent = profile.bio || '';
+    const mine = profile.name ? posts.filter(p => p.author === profile.name) : [];
+    $('profile-posts').innerHTML = mine.map(p => `<article class="post"><button class="post-image-button" data-open-post="${esc(p.id)}" aria-label="${esc(p.title)}"><img class="post-photo" src="${esc(p.photo)}" alt="${esc(p.title)}"></button><div class="post-author">${esc(p.author)}</div></article>`).join('') || '<p class="empty">表示名を保存すると、同じ名前の投稿が表示されます。</p>';
   }
   async function refresh() {
     if (!client) return;
@@ -60,7 +87,7 @@
     books = error(b).map(x => ({...x,spotIds:x.spot_ids}));
     stamps = {};
     for (const x of error(s)) (stamps[x.book_id] ||= []).push(x.spot_id);
-    renderFeed(); renderBooks(); renderAdmin();
+    renderFeed(); renderBooks(); renderAdmin(); renderAchievements(); renderProfile();
   }
   async function ensureSession() {
     if (!ready || !client) throw new Error('Supabase not configured');
@@ -73,7 +100,7 @@
       const banner = document.createElement('div');
       banner.className = 'notice'; banner.textContent = '現在は閲覧用の見本です。共有機能の接続設定が必要です。';
       document.querySelector('.main').prepend(banner);
-      renderFeed(); renderBooks(); renderAdmin(); return;
+      renderFeed(); renderBooks(); renderAdmin(); renderSpots(); renderAchievements(); renderProfile(); return;
     }
     try {
       const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
@@ -84,11 +111,15 @@
   }
   function switchScreen(name) {
     $('post-detail-dialog').classList.remove('open');
-    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active',s.id === name+'-screen'));
-    document.querySelectorAll('[data-screen]').forEach(b => b.classList.toggle('active',b.dataset.screen === name));
+    const target = name === 'story' ? 'about' : name;
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active',s.id === target+'-screen'));
+    document.querySelectorAll('.bottom-nav [data-screen], .nav [data-screen]').forEach(b => b.classList.toggle('active',b.dataset.screen === target));
     window.scrollTo({top:0,behavior:'smooth'});
     if (name === 'admin') renderAdmin();
     if (name === 'books') renderBooks();
+    if (name === 'route') renderSpots();
+    if (name === 'achievements') renderAchievements();
+    if (name === 'profile') renderProfile();
   }
   document.querySelectorAll('[data-screen]').forEach(b => b.addEventListener('click',() => switchScreen(b.dataset.screen)));
   document.querySelectorAll('.filter').forEach(b => b.addEventListener('click',() => {
@@ -96,8 +127,30 @@
     document.querySelectorAll('.filter').forEach(x => x.classList.toggle('active',x === b));
     renderFeed();
   }));
+  $('spot-search').addEventListener('input', e => renderSpots(e.target.value));
+  $('locate-me').addEventListener('click', () => {
+    if (!navigator.geolocation) { $('location-status').textContent = 'この端末では位置情報を利用できません。'; return; }
+    $('location-status').textContent = '現在地を確認しています';
+    navigator.geolocation.getCurrentPosition(pos => {
+      const dist = s => { const r=Math.PI/180, a=(pos.coords.latitude-s.lat)*r, b=(pos.coords.longitude-s.lng)*r; return 6371000*2*Math.asin(Math.sqrt(Math.sin(a/2)**2+Math.cos(pos.coords.latitude*r)*Math.cos(s.lat*r)*Math.sin(b/2)**2)); };
+      nearestSpot = [...spots].sort((a,b)=>dist(a)-dist(b))[0];
+      $('location-status').textContent = `近くのスポット：${nearestSpot.name}（約${Math.round(dist(nearestSpot))}m）`;
+      $('spot-search').value = nearestSpot.city; renderSpots(nearestSpot.city);
+    }, () => { $('location-status').textContent = '現在地を取得できませんでした。'; }, {enableHighAccuracy:true,timeout:12000,maximumAge:60000});
+  });
+  $('profile-form').addEventListener('submit', e => {
+    e.preventDefault(); const profile = {name:$('profile-name').value.trim(),bio:$('profile-bio').value.trim()};
+    localStorage.setItem('okatri-profile', JSON.stringify(profile)); renderProfile(); toast('プロフィールを保存しました');
+  });
+  const hashCode = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value.trim())))].map(x=>x.toString(16).padStart(2,'0')).join('');
+  $('submit-checkin-code').addEventListener('click',async () => {
+    const code=$('checkin-code').value.trim();
+    if (!code) { toast('コードを入力してください'); return; }
+    try { await ensureSession(); error(await client.rpc('okatri_check_in_code',{p_code_hash:await hashCode(code)})); $('checkin-code').value=''; await refresh(); toast('スタンプを獲得しました'); }
+    catch(err) { if (/Invalid code|No book for spot/.test(err.message)) toast('有効なコードを入力してください'); else report(err); }
+  });
   const dialog = $('post-dialog');
-  function openPost() { dialog.classList.add('open'); $('post-title').focus(); }
+  function openPost() { dialog.classList.add('open'); $('post-author').value=getProfile().name || ''; $('post-title').focus(); }
   $('open-post-mobile').addEventListener('click',openPost);
   $('open-post-desktop').addEventListener('click',openPost);
   document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click',() => $(b.dataset.close).classList.remove('open')));
@@ -197,21 +250,19 @@
     const p=e.target.closest('[data-open-post]'); if (p) detail(p.dataset.openPost);
     const b=e.target.closest('[data-open-book]'); if (b) { selectedBook=b.dataset.openBook; renderBooks(); $('book-detail').scrollIntoView({behavior:'smooth'}); }
     const c=e.target.closest('[data-checkin]'); if (c) checkIn(c.dataset.book,c.dataset.checkin);
+    const code=e.target.closest('[data-save-code]');
+    if (code && admin()) {
+      const input=document.querySelector(`[data-code-value="${CSS.escape(code.dataset.saveCode)}"]`), value=input.value.trim();
+      if (!value) { toast('コードを入力してください'); return; }
+      try { error(await client.rpc('okatri_set_spot_code',{p_spot_id:code.dataset.saveCode,p_code_hash:await hashCode(value)})); input.value=''; toast('スポットコードを保存しました'); }
+      catch(err) { report(err); }
+    }
     const d=e.target.closest('[data-delete-book]');
     if (d && admin() && confirm('この御朱印帳を削除しますか？')) {
       try { error(await client.from('okatri_books').delete().eq('id',d.dataset.deleteBook)); await refresh(); toast('削除しました'); }
       catch(err) { report(err); }
     }
   });
+  document.querySelectorAll('.notice-list button').forEach((b,i) => b.addEventListener('click', () => switchScreen(i ? 'books' : 'feed')));
   renderAdmin(); initialize();
-})();
-
-// モバイルでも管理画面を開けるようにする
-(() => {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = '管理画面';
-  button.style.cssText = 'margin-left:12px;border:0;background:transparent;color:inherit;text-decoration:underline;font:inherit;cursor:pointer';
-  button.addEventListener('click', () => document.querySelector('[data-screen="admin"]').click());
-  document.querySelector('footer').append(button);
 })();
