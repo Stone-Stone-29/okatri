@@ -15,7 +15,7 @@
   const admin = () => session?.user?.app_metadata?.okatri_admin === true;
   const error = result => { if (result.error) throw result.error; return result.data; };
   const getProfile = () => { try { return JSON.parse(localStorage.getItem('okatri-profile') || '{}'); } catch { return {}; } };
-  const report = err => { console.error(err); toast('処理できませんでした。接続設定を確認してください。'); };
+  const report = err => { console.error(err?.message || String(err)); toast('処理できませんでした。接続設定を確認してください。'); };
   function renderFeed() {
     const shown = posts.filter(p => filter === 'すべて' || p.city === filter);
     $('feed').innerHTML = shown.map(p => `<article class="post"><button class="post-image-button" type="button" data-open-post="${esc(p.id)}" aria-label="${esc(p.author)}さんの「${esc(p.title)}」の投稿詳細を表示"><img class="post-photo" src="${esc(p.photo)}" alt="${esc(p.title)}" loading="lazy"></button><div class="post-author"><span class="avatar">${esc((p.author || '旅人').slice(0,1))}</span><span>${esc(p.author || '旅人')}</span></div></article>`).join('') || '<p class="empty">投稿はまだありません。</p>';
